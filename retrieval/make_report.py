@@ -128,9 +128,17 @@ def report(d, title=None, hardware=None):
             w("")
             w("A retriever with fewer dims than its index reuses that index (leading components, renormalized). "
               "VRAM is what PyTorch allocated; the CUDA context adds a few hundred MiB.")
+        for n, e in emb.items():
+            if "sparse_terms" in e:
+                w(f"\n`{n}` also stores BGE-M3 sparse weights in the same SQLite file ({e['sparse_terms']:,} non-zero terms, "
+                  f"{e['sparse_terms_per_item']} per item), included in its size. A stored multi-vector index for it would take "
+                  f"about {mib(e['projected_colbert_float16_bytes'])} at float16 (projected, not built).")
         sp = r.get("search_process")
         if sp:
             w(f"\nThe search run peaked at {sp['peak_rss_mib']:,} MiB RSS" +
+              (f" and {sp['peak_vram_mib']:,} MiB VRAM." if sp.get("peak_vram_mib") else "."))
+        for tag, sp in r.get("search_process_extra", {}).items():
+            w(f"The {tag} search run peaked at {sp['peak_rss_mib']:,} MiB RSS" +
               (f" and {sp['peak_vram_mib']:,} MiB VRAM." if sp.get("peak_vram_mib") else "."))
         v = next((e.get("versions") for e in emb.values()), None)
         if v:
