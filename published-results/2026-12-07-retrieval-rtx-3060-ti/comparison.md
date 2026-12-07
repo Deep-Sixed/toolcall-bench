@@ -60,8 +60,9 @@ and the BGE-M3 dense + FTS5 hybrid minus `hybrid_bge384+or` is 0.000 [-0.020, +0
 
 ### SQLite FTS5
 
-- **The all-terms query is unusable.** The application's existing query builder quotes every term and
-  requires all of them (implicit AND). It returns nothing for 98% of these natural-language questions. Any
+- **The all-terms query is unusable.** The query builder in the application's code quotes every term and
+  requires all of them (implicit AND). That application has no retrieval in operation yet; this tests the
+  design. It returns nothing for 98% of these natural-language questions. Any
   hybrid built on it is the vector leg alone.
 - **The OR query is a real baseline.** Joining the same terms with OR and ranking by bm25 scores 0.712.
   - That is level with Qwen3 and BGE-small alone; neither difference is significant.
@@ -136,12 +137,47 @@ and the BGE-M3 dense + FTS5 hybrid minus `hybrid_bge384+or` is 0.000 [-0.020, +0
   - The same scoring takes about 33 ms for 200 candidates on this GPU, and about 0.1 s on a recent CPU.
   - So the rescoring latencies in the table overstate a tuned deployment, but candidate encoding remains.
 
+## BGE-small served by llama.cpp
+
+BGE-small was also run through a llama.cpp `llama-server` and compared with the PyTorch results above.
+
+- **Server settings.** It was a long-running server on the same GPU, independent of this benchmark: llama.cpp
+  v1.0.0, `bge-small-en-v1.5` GGUF in float16, `--embeddings --pooling cls`, 512-token context and batch.
+- **Test traffic.** It received only embedding and tokenize requests, one at a time: all 150 questions and all
+  48,485 chunks, built exactly as the PyTorch run built them.
+
+| | Result |
+|---|---|
+| Cosine to PyTorch embeddings | mean 1.0001; above 0.9997 for 99% of chunks; minimum 0.965 |
+| Normalization and pooling | both L2-normalized, both CLS pooling |
+| Identical token ids | 150/150 queries, 1,993/2,000 sampled chunks |
+| Same top-1 chunk | 149/150 questions |
+| Mean top-10 chunk overlap | 0.990 |
+| nDCG@10, end to end | 0.7341 against 0.7349; difference -0.0007 [-0.0022, +0.0006] |
+| nDCG@10 fused with FTS5 OR | 0.8092 against 0.8089 |
+| Query encoding p50 / p95 | 6.0 / 8.1 ms (HTTP round trip) against 14.1 / 14.6 ms (PyTorch, in-process) |
+
+- **Tokenization differs only for some non-Latin scripts.** llama.cpp's WordPiece tokenizer splits Hangul and
+  some Devanagari characters differently from the Hugging Face tokenizer. All 20 chunks with the lowest cosine
+  contain such text. English text and code tokenize identically.
+- **`llama-server` does not truncate.**
+  - It rejects any input over its 512-token batch with an error. That was 10.3% of this corpus's chunks, which
+    PyTorch truncates silently.
+  - A client must truncate to 512 tokens (or chunk smaller). Sent as truncated token ids, those chunks match
+    PyTorch (minimum cosine 0.9995).
+- **The server's existing workload was unaffected.** Both servers on the GPU stayed healthy throughout and
+  were not restarted.
+
+The BGE-small results in this report therefore apply to a llama.cpp deployment, given client-side truncation.
+
 ## Recommendation
 
 Nothing has been selected or deployed. These are the indications for whoever chooses:
 
-1. **The cheapest top-tier option is BGE-small + FTS5 OR.** It is tied with the best, uses 65 MiB of
-   weights and indexes in under 2 minutes.
+1. **The cheapest top-tier option is BGE-small + FTS5 OR.**
+   - It is statistically tied with the best, though not identical: 0.809 against BGE-M3's 0.818.
+   - It uses 65 MiB of weights and indexes in under 2 minutes.
+   - It can be served by llama.cpp with the same results (see below).
    - Its FTS5 leg should be made faster: OR queries take 323 ms.
    - Or that leg could be replaced by BGE-M3 sparse weights, if BGE-M3 is adopted.
 2. **The best single model is BGE-M3**, if 1 GB of VRAM is available.
