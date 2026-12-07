@@ -80,14 +80,15 @@ class Config:
         if len(set(names)) != len(names):
             raise SystemExit("retriever names must be unique")
         for x in self.retrievers:
-            if x["type"] == "vector" and x["model"] not in self.models:
+            if x["type"] in ("vector", "sparse", "multivector") and x["model"] not in self.models:
                 raise SystemExit(f"retriever {x['name']}: unknown model {x['model']}")
             if x.get("window") and x["window"] not in self.windows:
                 raise SystemExit(f"retriever {x['name']}: unknown window {x['window']}")
-            if x["type"] == "hybrid":
-                for m in x["members"]:
-                    if m not in names:
-                        raise SystemExit(f"hybrid {x['name']}: unknown member {m}")
+            if x["type"] == "multivector" and x.get("window"):
+                raise SystemExit(f"retriever {x['name']}: multivector reranks chunks; windows are not supported")
+            for m in x.get("members", []) + x.get("candidates", []):
+                if m not in names:
+                    raise SystemExit(f"{x['name']}: unknown retriever {m}")
 
     @property
     def chunk_db(self) -> Path:
@@ -307,6 +308,90 @@ class STEncoder:
             self.torch.cuda.reset_peak_memory_stats()
 
 
+class M3Encoder(STEncoder):
+    """BGE-M3 with all three of its outputs, computed as the reference FlagEmbedding implementation does:
+
+    - dense: the normalized [CLS] state;
+    - sparse (lexical weights): relu(sparse_linear(h)) per token, the maximum per vocabulary id, with special
+      tokens dropped; score = sum over shared ids of query weight x document weight;
+    - multi-vector (ColBERT): normalize(colbert_linear(h[1:])) for every non-padding token; score = mean over
+      query tokens of the best dot product with any document token.
+
+    encode() returns dense vectors so the class also works as an ordinary vector encoder."""
+
+    def __init__(self, repo="BAAI/bge-m3", max_seq=8192, dtype="float16", device="auto", revision=None,
+                 vram_fraction=None, **_):
+        import torch
+        from huggingface_hub import hf_hub_download
+        from transformers import AutoModel, AutoTokenizer
+        self.torch = torch
+        if device == "auto":
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+        self.device = device
+        if device.startswith("cuda") and vram_fraction:
+            torch.cuda.set_per_process_memory_fraction(float(vram_fraction))
+        dt = getattr(torch, dtype) if dtype and device != "cpu" else torch.float32
+        self.tok = AutoTokenizer.from_pretrained(repo, revision=revision)
+        self.model = AutoModel.from_pretrained(repo, revision=revision, dtype=dt).to(device).eval()
+        h = self.model.config.hidden_size
+        self.sparse_linear = torch.nn.Linear(h, 1)
+        self.colbert_linear = torch.nn.Linear(h, h)
+        for lin, fname in ((self.sparse_linear, "sparse_linear.pt"), (self.colbert_linear, "colbert_linear.pt")):
+            lin.load_state_dict(torch.load(hf_hub_download(repo, fname, revision=revision), map_location="cpu"))
+            lin.to(device=device, dtype=dt).eval()
+        self.unused = {self.tok.cls_token_id, self.tok.eos_token_id, self.tok.pad_token_id, self.tok.unk_token_id}
+        self.max_seq_length = int(max_seq)
+
+    def count_tokens(self, text):
+        return len(self.tok(text, add_special_tokens=True)["input_ids"])
+
+    def encode_all(self, texts, batch_size=16, sparse=True, colbert=False, max_len=None):
+        torch = self.torch
+        max_len = max_len or self.max_seq_length
+        order = sorted(range(len(texts)), key=lambda i: -len(texts[i]))
+        dense = np.zeros((len(texts), self.model.config.hidden_size), dtype=np.float32)
+        sp = [None] * len(texts)
+        cb = [None] * len(texts)
+        with torch.inference_mode():
+            for s in range(0, len(order), batch_size):
+                idx = order[s:s + batch_size]
+                enc = self.tok([texts[i] for i in idx], padding=True, truncation=True, max_length=max_len,
+                               return_tensors="pt").to(self.device)
+                hs = self.model(**enc).last_hidden_state
+                d = torch.nn.functional.normalize(hs[:, 0].float(), dim=-1)
+                dense[idx] = d.cpu().numpy()
+                mask = enc["attention_mask"]
+                if sparse:
+                    w = torch.relu(self.sparse_linear(hs)).squeeze(-1).float().cpu().numpy()
+                    ids = enc["input_ids"].cpu().numpy()
+                    m = mask.cpu().numpy()
+                    for j, i in enumerate(idx):
+                        out = {}
+                        for t, x, keep in zip(ids[j], w[j], m[j]):
+                            t = int(t)
+                            if keep and x > 0 and t not in self.unused and x > out.get(t, 0):
+                                out[t] = float(x)
+                        sp[i] = out
+                if colbert:
+                    c = self.colbert_linear(hs[:, 1:]) * mask[:, 1:, None].to(hs.dtype)
+                    c = torch.nn.functional.normalize(c.float(), dim=-1)
+                    n = mask.sum(dim=1).cpu().numpy()
+                    for j, i in enumerate(idx):
+                        cb[i] = c[j, : int(n[j]) - 1].to(torch.float16).cpu().numpy()
+        return {"dense": dense, "sparse": sp, "colbert": cb}
+
+    def encode(self, texts, prompt=None, batch_size=16):
+        return self.encode_all(texts, batch_size=batch_size, sparse=False)["dense"]
+
+
+def sparse_score(q: dict, d: dict) -> float:
+    return sum(w * d[t] for t, w in q.items() if t in d)
+
+
+def colbert_score(q: np.ndarray, d: np.ndarray) -> float:
+    return float((q.astype(np.float32) @ d.astype(np.float32).T).max(axis=1).sum() / len(q))
+
+
 def load_encoder(cfg, model_name, max_seq=None):
     m = dict(cfg.models[model_name])
     backend = m.pop("backend", "sentence-transformers")
@@ -314,10 +399,12 @@ def load_encoder(cfg, model_name, max_seq=None):
         m["max_seq"] = max_seq
     if backend == "hashing":
         return HashingEncoder(**m)
+    m.setdefault("device", cfg.device)
+    m.setdefault("vram_fraction", cfg.vram_fraction)
     if backend == "sentence-transformers":
-        m.setdefault("device", cfg.device)
-        m.setdefault("vram_fraction", cfg.vram_fraction)
         return STEncoder(**m)
+    if backend == "bge-m3":
+        return M3Encoder(**m)
     raise SystemExit(f"unknown backend {backend}")
 
 
@@ -344,7 +431,7 @@ def cmd_embed(cfg, a):
     chunks = load_chunks(cfg)
     done = set()
     for ret in cfg.retrievers:
-        if ret["type"] != "vector" or (a.name and a.name not in (ret["name"], ret["model"])):
+        if ret["type"] not in ("vector", "sparse") or (a.name and a.name not in (ret["name"], ret["model"])):
             continue
         key = cfg.index_key(ret)
         if key in done:
@@ -370,7 +457,12 @@ def cmd_embed(cfg, a):
         if hasattr(enc, "sync"):
             enc.sync()
         t = time.perf_counter()
-        V = enc.encode(texts, prompt=doc_prompt, batch_size=batch)
+        is_m3 = isinstance(enc, M3Encoder)
+        if is_m3:          # one pass gives dense vectors and lexical weights
+            full = enc.encode_all(texts, batch_size=batch, sparse=True)
+            V, SP = full["dense"], full["sparse"]
+        else:
+            V, SP = enc.encode(texts, prompt=doc_prompt, batch_size=batch), None
         if hasattr(enc, "sync"):
             enc.sync()
         enc_s = time.perf_counter() - t
@@ -382,6 +474,9 @@ def cmd_embed(cfg, a):
         c.execute("CREATE TABLE members (id INTEGER, chunk_rowid INTEGER, PRIMARY KEY (id, chunk_rowid))")
         c.executemany("INSERT INTO vec VALUES (?, ?)", [(i + 1, V[i].tobytes()) for i in range(len(texts))])
         c.executemany("INSERT INTO members VALUES (?, ?)", [(i + 1, r) for i, g in enumerate(groups) for r in g])
+        if SP is not None:
+            c.execute("CREATE TABLE sparse (id INTEGER, token INTEGER, weight REAL, PRIMARY KEY (id, token)) WITHOUT ROWID")
+            c.executemany("INSERT INTO sparse VALUES (?, ?, ?)", ((i + 1, t, w) for i, d in enumerate(SP) for t, w in d.items()))
         c.commit()
         c.execute("VACUUM")
         c.close()
@@ -399,6 +494,12 @@ def cmd_embed(cfg, a):
                "weights_vram_mib": weights["allocated_mib"] if weights else None,
                "peak_vram_mib": vr["peak_mib"] if vr else None, "peak_rss_mib": round(rss_mib()),
                "versions": versions()}
+        if SP is not None:
+            h = int(V.shape[1])
+            out["sparse_terms"] = int(sum(len(d) for d in SP))
+            out["sparse_terms_per_item"] = round(out["sparse_terms"] / max(len(SP), 1), 1)
+            # a stored ColBERT index keeps one vector per token (minus [CLS]); projected, not built
+            out["projected_colbert_float16_bytes"] = int(sum(max(min(n, limit) - 1, 0) for n in ntok) * h * 2)
         (cfg.work / f"embed_{key}.json").write_text(json.dumps(out, indent=2))
         print(json.dumps(out))
         del enc
@@ -486,6 +587,84 @@ def resolve_evidence(cfg, qs):
         q["evidence"] = sorted(ev)
 
 
+def load_sparse(path, n):
+    """Lexical weights as a CSR matrix (items x vocabulary)."""
+    from scipy.sparse import csr_matrix
+    c = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    rows = np.array(c.execute("SELECT id, token, weight FROM sparse ORDER BY id, token").fetchall(), dtype=np.float64)
+    if not len(rows):
+        raise SystemExit(f"{path}: no sparse weights; embed with the bge-m3 backend")
+    return csr_matrix((rows[:, 2].astype(np.float32), (rows[:, 0].astype(np.int64) - 1, rows[:, 1].astype(np.int64))),
+                      shape=(n, int(rows[:, 1].max()) + 1)).tocsc()
+
+
+def sparse_search(X, ids, q: dict, k):
+    toks = [t for t in q if t < X.shape[1]]
+    if not toks:
+        return []
+    s = np.asarray(X[:, toks] @ np.array([q[t] for t in toks], dtype=np.float32)).ravel()
+    nz = np.flatnonzero(s > 0)
+    top = nz[np.argsort(-s[nz], kind="stable")][:k]
+    return [int(ids[i]) for i in top]
+
+
+def multivector_rerank(cfg, enc, ret, qs, runs, db):
+    """Rerank the union of the candidate retrievers' top `depth` chunks with BGE-M3 scores.
+
+    `weights` mixes dense, sparse and colbert scores (FlagEmbedding's weighted sum; default colbert only).
+    Candidate chunks are encoded on first use and cached; that encoding stands in for a stored multi-vector
+    index and is reported as candidate_encode_ms, outside ms, which covers query encoding and scoring."""
+    if not isinstance(enc, M3Encoder):
+        raise SystemExit(f"{ret['name']}: multivector needs the bge-m3 backend")
+    w = {"dense": 0.0, "sparse": 0.0, "colbert": 1.0, **ret.get("weights", {})}
+    depth = int(ret.get("depth", 100))
+    max_len = int(ret.get("max_seq", 512))
+    batch = int(ret.get("batch", 16))
+    store = {}
+    per = {}
+    for q in qs:
+        cands = []
+        for c in ret["candidates"]:
+            for r in runs[c][q["qid"]]["ranked"][:depth]:
+                if r not in cands:
+                    cands.append(r)
+        missing = [r for r in cands if r not in store]
+        t = time.perf_counter()
+        if missing:
+            texts = [text_of({"header": h, "body": b}) for h, b in
+                     (db.execute("SELECT header, body FROM chunks WHERE rowid=?", (r,)).fetchone() for r in missing)]
+            out = enc.encode_all(texts, batch_size=batch, sparse=True, colbert=True, max_len=max_len)
+            for j, r in enumerate(missing):
+                store[r] = (out["dense"][j], out["sparse"][j], out["colbert"][j])
+        if hasattr(enc, "sync"):
+            enc.sync()
+        t_cand = time.perf_counter() - t
+        t = time.perf_counter()
+        qo = enc.encode_all([q["query"]], batch_size=1, sparse=True, colbert=True, max_len=max_len)
+        if hasattr(enc, "sync"):
+            enc.sync()
+        t_enc = time.perf_counter() - t
+        t = time.perf_counter()
+        qd, qsp, qc = qo["dense"][0], qo["sparse"][0], qo["colbert"][0]
+        scored = []
+        for r in cands:
+            d, sp, cb = store[r]
+            sc = 0.0
+            if w["dense"]:
+                sc += w["dense"] * float(qd @ d)
+            if w["sparse"]:
+                sc += w["sparse"] * sparse_score(qsp, sp)
+            if w["colbert"]:
+                sc += w["colbert"] * colbert_score(qc, cb)
+            scored.append((sc / sum(w.values()), r))
+        scored.sort(key=lambda x: (-x[0], x[1]))
+        t_s = time.perf_counter() - t
+        per[q["qid"]] = {"ranked": [r for _, r in scored][:cfg.top_n], "ms": (t_enc + t_s) * 1000,
+                         "encode_ms": t_enc * 1000, "search_ms": t_s * 1000, "candidate_encode_ms": t_cand * 1000,
+                         "candidates": len(cands)}
+    return per
+
+
 def cmd_search(cfg, a):
     qs = load_questions(cfg, pooled=False)
     cfg.runs.mkdir(parents=True, exist_ok=True)
@@ -504,38 +683,55 @@ def cmd_search(cfg, a):
                                           (m, cfg.top_n))] if m else []
             per[q["qid"]] = {"ranked": r, "ms": (time.perf_counter() - t) * 1000}
         runs[ret["name"]] = per
-    # vector: group retrievers by encoder so each model loads once
+    # model-based retrievers, grouped by model so each loads once; multi-vector rerankers run last
     peak_vram = None
     by_model = defaultdict(list)
     for ret in cfg.retrievers:
-        if ret["type"] == "vector":
+        if ret["type"] in ("vector", "sparse"):
             if not vec_db(cfg, cfg.index_key(ret)).exists():
                 print("skip", ret["name"], "(no index; run embed)")
                 continue
             by_model[ret["model"]].append(ret)
+        elif ret["type"] == "multivector":
+            by_model[ret["model"]].append(ret)
+    rank_types = {"vector": 0, "sparse": 0, "multivector": 1}
     for model, rets in by_model.items():
         enc = load_encoder(cfg, model)
         mcfg = cfg.models[model]
         enc.encode(["warm up"], prompt=mcfg.get("query_prompt"))
         cache = {}
-        for ret in rets:
+        for ret in sorted(rets, key=lambda r: rank_types[r["type"]]):
+            if ret["type"] == "multivector":
+                if not all(c in runs for c in ret["candidates"]):
+                    print("skip", ret["name"], "(a candidate retriever did not run)")
+                    continue
+                runs[ret["name"]] = multivector_rerank(cfg, enc, ret, qs, runs, db)
+                continue
             key = cfg.index_key(ret)
             if key not in cache:
                 cache.clear()
                 cache[key] = load_vectors(vec_db(cfg, key))
             ids, M, members = cache[key]
+            if ret["type"] == "sparse":
+                X = load_sparse(vec_db(cfg, key), len(ids))
             prompt = ret.get("query_prompt", mcfg.get("query_prompt"))
             per = {}
             for q in qs:
                 if hasattr(enc, "sync"):
                     enc.sync()
                 t = time.perf_counter()
-                qv = enc.encode([q["query"]], prompt=prompt, batch_size=1)[0]
+                if ret["type"] == "sparse":
+                    qsp = enc.encode_all([q["query"]], batch_size=1, sparse=True)["sparse"][0]
+                else:
+                    qv = enc.encode([q["query"]], prompt=prompt, batch_size=1)[0]
                 if hasattr(enc, "sync"):
                     enc.sync()
                 t_enc = time.perf_counter() - t
                 t = time.perf_counter()
-                hits = vec_search(M, ids, qv, ret.get("dims"), cfg.top_n)
+                if ret["type"] == "sparse":
+                    hits = sparse_search(X, ids, qsp, cfg.top_n)
+                else:
+                    hits = vec_search(M, ids, qv, ret.get("dims"), cfg.top_n)
                 t_s = time.perf_counter() - t
                 rec = {"ms": (t_enc + t_s) * 1000, "encode_ms": t_enc * 1000, "search_ms": t_s * 1000}
                 if ret.get("window"):
