@@ -113,7 +113,8 @@ make_report.py RESULTS_DIR     # results_dir/RESULTS.md
 ## Published results
 
 - [Project-history retrieval on RTX 3060 Ti, 8 GB, 2026-12-07](../published-results/2026-12-07-retrieval-rtx-3060-ti/comparison.md):
-  FTS5, BGE-small-en-v1.5, Qwen3-Embedding-0.6B (1024 d, 512 d, long windows) and hybrids on a private corpus of
+  FTS5, BGE-small-en-v1.5, Qwen3-Embedding-0.6B (1024 d, 512 d, long windows), BGE-M3 (dense, sparse,
+  multi-vector, 8,192-token windows) and hybrids on a private corpus of
   about 48,000 chunks of engineering conversations, issues and design documents, with 150 hand-checked
   questions. Only aggregate results are published; the corpus and questions are private.
 
