@@ -24,7 +24,17 @@ def describe(r, name):
                 "or": "SQLite FTS5, any query word (OR), bm25"}[ret.get("query", "or")]
     if t == "hybrid":
         return f"Reciprocal rank fusion (k={ret.get('rrf_k', 60)}) of " + " and ".join(f"`{m}`" for m in ret["members"])
+    if t == "multivector":
+        wts = ret.get("weights", {})
+        mix = " + ".join(f"{k} {v:g}" for k, v in wts.items() if v) or "dense"
+        return (f"BGE-M3 rescoring ({mix}) of the union of the top {ret.get('depth', 100)} from "
+                + " and ".join(f"`{m}`" for m in ret["candidates"]))
     m = r["models"][ret["model"]]
+    if t == "sparse":
+        s = f"{m.get('repo') or m.get('backend')} sparse lexical weights"
+        if ret.get("window"):
+            s += f", {r['windows'][ret['window']]['max_chars']:,}-char windows, max {ret.get('max_seq', m.get('max_seq'))} tokens"
+        return s
     s = f"{m.get('repo') or m.get('backend')}, {ret.get('dims') or m.get('dims', '')} d".rstrip(", ")
     if ret.get("window"):
         s += f", {r['windows'][ret['window']]['max_chars']:,}-char windows"
@@ -62,6 +72,15 @@ def report(d, title=None, hardware=None):
       "windows for long-window retrievers). Current first applies to questions about reversed decisions: the share "
       "where the current decision ranks above the one it replaced. Latency is per query in one process: query "
       "encoding plus exact search; hybrids add their members.\n")
+    ce = {n: S[n]["latency"] for n in order if "candidate_encode_p50_ms" in S[n]["latency"]}
+    if ce:
+        w("Multi-vector rescoring without a stored multi-vector index also encodes the candidate chunks for each query. "
+          "Cost per query, not included in the latency columns:\n")
+        w("| Retriever | Candidate encoding p50 ms | p95 ms |")
+        w("|---|---:|---:|")
+        for n, l in ce.items():
+            w(f"| `{n}` | {l['candidate_encode_p50_ms']:,.0f} | {l['candidate_encode_p95_ms']:,.0f} |")
+        w("\nRetrievers with the same candidates share one encoding pass per query.\n")
     w("## Retrievers\n")
     w("| Name | What it is |")
     w("|---|---|")

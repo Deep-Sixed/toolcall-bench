@@ -17,7 +17,8 @@
       "repo": "Qwen/Qwen3-Embedding-0.6B", "max_seq": 512, "batch": 16, "batch_window": 1, "dtype": "float16",
       "tokenizer_kwargs": {"padding_side": "left"},
       "query_prompt": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:"
-    }
+    },
+    "bge-m3": {"backend": "bge-m3", "repo": "BAAI/bge-m3", "max_seq": 512, "batch": 16, "batch_window": 1, "dtype": "float16"}
   },
   "windows": {"long24k": {"max_chars": 24000}},
   "retrievers": [
@@ -31,7 +32,19 @@
     {"name": "qwen1024_long", "type": "vector", "model": "qwen3-0.6b", "dims": 1024, "window": "long24k", "max_seq": 8192},
     {"name": "hybrid_bge384_or", "type": "hybrid", "members": ["bge384", "fts5_or"], "rrf_k": 60},
     {"name": "hybrid_qwen1024_or", "type": "hybrid", "members": ["qwen1024", "fts5_or"], "rrf_k": 60},
-    {"name": "hybrid_qwen512_or", "type": "hybrid", "members": ["qwen512", "fts5_or"], "rrf_k": 60}
+    {"name": "hybrid_qwen512_or", "type": "hybrid", "members": ["qwen512", "fts5_or"], "rrf_k": 60},
+    {"name": "m3_dense1024", "type": "vector", "model": "bge-m3", "dims": 1024},
+    {"name": "m3_sparse", "type": "sparse", "model": "bge-m3"},
+    {"name": "m3_dense1024_long", "type": "vector", "model": "bge-m3", "dims": 1024, "window": "long24k", "max_seq": 8192},
+    {"name": "m3_sparse_long", "type": "sparse", "model": "bge-m3", "window": "long24k", "max_seq": 8192},
+    {"name": "m3_dense+sparse", "type": "multivector", "model": "bge-m3", "candidates": ["m3_dense1024", "m3_sparse"], "depth": 100,
+     "weights": {"dense": 0.4, "sparse": 0.2, "colbert": 0.0}},
+    {"name": "m3_colbert_rerank", "type": "multivector", "model": "bge-m3", "candidates": ["m3_dense1024", "m3_sparse"], "depth": 100,
+     "weights": {"dense": 0.0, "sparse": 0.0, "colbert": 1.0}},
+    {"name": "m3_all", "type": "multivector", "model": "bge-m3", "candidates": ["m3_dense1024", "m3_sparse"], "depth": 100,
+     "weights": {"dense": 0.4, "sparse": 0.2, "colbert": 0.4}},
+    {"name": "hybrid_m3_dense1024_or", "type": "hybrid", "members": ["m3_dense1024", "fts5_or"], "rrf_k": 60},
+    {"name": "hybrid_m3_all_or", "type": "hybrid", "members": ["m3_all", "fts5_or"], "rrf_k": 60}
   ],
   "eval": {"k": 10, "bootstrap": 10000, "references": ["fts5_or", "bge384"], "pool_depth": 3},
   "top_n": 100

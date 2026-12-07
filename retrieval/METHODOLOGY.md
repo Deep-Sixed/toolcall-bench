@@ -97,6 +97,21 @@ The `no_results` column shows how often.
 - Fewer `dims` keeps the leading components and renormalizes them. This is only meaningful for models trained
   for Matryoshka truncation.
 
+**BGE-M3.** One forward pass gives three representations, implemented as in the model's reference code
+(FlagEmbedding) and checked against it:
+- *dense*: the normalized [CLS] state, searched like any vector index;
+- *sparse*: a ReLU-projected weight per token, keeping the largest weight for each vocabulary id and dropping
+  special tokens. Score = Σ over shared tokens of query weight × document weight. It is stored in SQLite and
+  searched as a sparse matrix, exactly;
+- *multi-vector*: a projected, normalized vector per token (without [CLS]). Score = mean over query tokens of
+  the best dot product with any document token.
+
+A stored multi-vector index needs one vector per token instead of one per chunk, hundreds of times the dense index. The harness
+instead rescores the union of other retrievers' top `depth` chunks, encoding them at query time, and mixes the
+three scores with the given weights (the model card's default is 0.4 dense, 0.2 sparse, 0.4 multi-vector). The
+per-query encoding cost is reported apart from latency; a production system would store the vectors or
+use a smaller candidate set.
+
 **Hybrids.** Reciprocal rank fusion: score(d) = Σ wᵢ / (k + rankᵢ(d)), with k = 60 by default, over each
 member's top `top_n`. Fusion needs no score calibration, which is why it is the default. Hybrid latency is the
 sum of its members.

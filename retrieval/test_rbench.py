@@ -93,3 +93,33 @@ def test_end_to_end_synthetic(tmp_path):
     import make_report
     text = make_report.report(tmp_path / "results")
     assert "fts5_or" in text and "| Retriever |" in text
+
+
+def test_sparse_score_sums_shared_token_weights():
+    q = {5: 0.5, 9: 0.2, 11: 1.0}
+    d = {5: 0.4, 11: 0.3, 42: 2.0}
+    assert rbench.sparse_score(q, d) == pytest.approx(0.5 * 0.4 + 1.0 * 0.3)
+    assert rbench.sparse_score(q, {}) == 0
+
+
+def test_colbert_score_is_mean_of_max_similarities():
+    import numpy as np
+    q = np.array([[1.0, 0.0], [0.0, 1.0]], dtype=np.float16)
+    d = np.array([[1.0, 0.0], [0.6, 0.8]], dtype=np.float16)
+    # token 1 best matches d[0] (1.0); token 2 best matches d[1] (0.8)
+    assert rbench.colbert_score(q, d) == pytest.approx((1.0 + 0.8) / 2, abs=1e-3)
+
+
+def test_sparse_search_matches_bruteforce():
+    np = pytest.importorskip("numpy")
+    sp = pytest.importorskip("scipy.sparse")
+    rng = np.random.default_rng(3)
+    dense = rng.random((30, 50)) * (rng.random((30, 50)) < 0.15)
+    X = sp.csr_matrix(dense.astype(np.float32)).tocsc()
+    ids = np.arange(101, 131)
+    q = {3: 0.7, 17: 0.2, 40: 1.1, 999: 5.0}   # 999 is beyond the vocabulary and ignored
+    got = rbench.sparse_search(X, ids, q, 5)
+    scores = {int(ids[i]): sum(w * dense[i, t] for t, w in q.items() if t < 50) for i in range(30)}
+    want = [i for i, s in sorted(scores.items(), key=lambda t: -t[1]) if s > 0][:5]
+    assert got == want
+    assert rbench.sparse_search(X, ids, {999: 1.0}, 5) == []

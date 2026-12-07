@@ -10,6 +10,9 @@ What it compares:
 - **SQLite FTS5** keyword search, with all query words required (`and`) or any word (`or`), ranked by bm25.
 - **Vector search** with any `sentence-transformers` embedding model, at its full width or truncated to fewer
   dimensions (Matryoshka), over chunks or over long windows of consecutive chunks.
+- **BGE-M3's three outputs** from one model: dense vectors, sparse lexical weights (searched as an inverted
+  matrix), and multi-vector (ColBERT-style) late-interaction scores, used to rescore the union of other
+  retrievers' candidates with any weighting of the three.
 - **Hybrids**: reciprocal rank fusion of any retrievers, with optional weights.
 
 What it measures: nDCG@10, MRR@10, Hit@1/5, Recall@5/10/20, whether the exact answering passage is retrieved
@@ -21,7 +24,7 @@ SQLite is the only store. Search is exact, so a result reflects the model and ch
 ## Quick start (CPU, no downloads)
 
 ```sh
-python -m pip install numpy pytest
+python -m pip install numpy scipy pytest
 python retrieval/make_synthetic.py
 python retrieval/rbench.py retrieval/configs/synthetic-cpu.json all
 python retrieval/make_report.py retrieval/results/synthetic-cpu
@@ -35,13 +38,14 @@ built-in feature-hashing encoder so the whole pipeline runs anywhere; it is a sm
 
 ```sh
 python -m venv .venv
-.venv/bin/pip install numpy torch "sentence-transformers>=5" "transformers>=4.51"
+.venv/bin/pip install numpy scipy torch "sentence-transformers>=5" "transformers>=4.51" huggingface_hub
 .venv/bin/python retrieval/rbench.py retrieval/configs/synthetic-gpu.json all
 ```
 
 `synthetic-gpu.json` is the configuration used for the published results below: FTS5, BGE-small-en-v1.5 (384 d),
 Qwen3-Embedding-0.6B at 1024 and 512 dimensions, with a task-specific instruction, and over 24,000-character
-windows at 8,192 tokens, plus hybrids. `vram_fraction` caps the process's share of GPU memory so it can run next
+windows at 8,192 tokens, BGE-M3 (dense, sparse, multi-vector, and dense and sparse over the same long windows),
+plus hybrids. `vram_fraction` caps the process's share of GPU memory so it can run next
 to other GPU services.
 
 ## Your own data
@@ -79,14 +83,17 @@ not graded. See [pooling](METHODOLOGY.md#5-pooling-and-judgments).
 |---|---|
 | `chunking` | `max_chars` (default 1200), `overlap_chars` (0), `header` (prefix each chunk with source, title and date), `max_chars_by_source` (per-source override) |
 | `fts5.tokenize` | FTS5 tokenizer, default `unicode61` |
-| `models.<name>` | `backend` (`sentence-transformers` or `hashing`), `repo`, `revision`, `max_seq`, `batch`, `batch_window`, `dtype`, `query_prompt`, `document_prompt`, `tokenizer_kwargs`, `trust_remote_code` |
+| `models.<name>` | `backend` (`sentence-transformers`, `bge-m3` or `hashing`), `repo`, `revision`, `max_seq`, `batch`, `batch_window`, `dtype`, `query_prompt`, `document_prompt`, `tokenizer_kwargs`, `trust_remote_code` |
 | `windows.<name>` | `max_chars` of a long window; windows never cross documents |
-| `retrievers[]` | `fts5`: `query` `and`/`or`. `vector`: `model`, `dims`, `window`, `max_seq`, `query_prompt`. `hybrid`: `members`, `rrf_k`, `weights` |
+| `retrievers[]` | `fts5`: `query` `and`/`or`. `vector`: `model`, `dims`, `window`, `max_seq`, `query_prompt`. `sparse` (bge-m3 only): `model`, `window`, `max_seq`. `multivector` (bge-m3 only): `model`, `candidates` (retrievers whose top `depth` are rescored), `depth`, `weights` (`dense`, `sparse`, `colbert`). `hybrid`: `members`, `rrf_k`, `weights` |
 | `eval` | `k` (10), `bootstrap` resamples, `references` for paired comparisons, `pool_depth` |
 | `top_n` | results kept per retriever (100) |
 | `device`, `vram_fraction` | `auto`/`cuda`/`cpu`; fraction of GPU memory this process may use |
 
-Vector retrievers that share a model, window and `max_seq` share one index; a smaller `dims` truncates it.
+Vector retrievers that share a model, window and `max_seq` share one index; a smaller `dims` truncates it. A
+`bge-m3` index holds dense vectors and sparse weights together, so `embed` runs once for both. Multi-vector
+rescoring encodes the candidates at query time rather than storing one vector per token; `multivector`
+retrievers that share candidates and depth share that encoding.
 
 ### Commands
 

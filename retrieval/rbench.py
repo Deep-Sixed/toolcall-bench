@@ -870,18 +870,24 @@ def cmd_eval(cfg, a):
     order = [r["name"] for r in cfg.retrievers if (cfg.runs / f"{r['name']}.jsonl").exists()]
     per, per_auth, lat = {}, {}, {}
     for name in order:
-        per[name], per_auth[name], ms = {}, {}, []
+        per[name], per_auth[name], ms, cand = {}, {}, [], []
         for r in map(json.loads, open(cfg.runs / f"{name}.jsonl")):
             if r["qid"] not in qs:
                 continue
             per[name][r["qid"]] = per_query_metrics(qs[r["qid"]], r["ranked"], r.get("window_ranked"), k)
             per_auth[name][r["qid"]] = per_query_metrics(authored[r["qid"]], r["ranked"], r.get("window_ranked"), k)
             ms.append(r["ms"])
+            if "candidate_encode_ms" in r:
+                cand.append(r["candidate_encode_ms"])
         missing = set(qs) - set(per[name])
         if missing:
             raise SystemExit(f"{name}: no run for {len(missing)} questions; rerun search")
         ms.sort()
         lat[name] = {"p50_ms": round(statistics.median(ms), 2), "p95_ms": round(ms[int(0.95 * (len(ms) - 1))], 2)}
+        if cand:
+            cand.sort()
+            lat[name]["candidate_encode_p50_ms"] = round(statistics.median(cand), 1)
+            lat[name]["candidate_encode_p95_ms"] = round(cand[int(0.95 * (len(cand) - 1))], 1)
     cats = sorted({q.get("category", "all") for q in qs.values()})
     keys = list(next(iter(per.values()))[next(iter(qs))].keys()) if per else []
     keys = [x for x in keys if x != "current_first"]
