@@ -12,6 +12,10 @@ Published comparisons:
 - [RTX 3060 Ti, 8 GB](published-results/2026-11-21-rtx-3060-ti/comparison.md): ten local GGUF models on llama.cpp b9862
 - [llama.cpp v1.0.0](published-results/2026-11-21-llama-v1.0.0/comparison.md): thirteen new models across both GPUs, plus v1.0.0 reruns of the earlier models except Qwen3.6 35B
 
+Embedding models are benchmarked separately for retrieval quality, speed and VRAM; see [embeddings/](embeddings/README.md):
+
+- [Embeddings on RTX 3060 Ti, 8 GB](published-results/2026-12-07-embeddings-rtx-3060-ti/comparison.md): all-MiniLM-L6-v2, BGE-small-en-v1.5, Nomic Embed Text v1.5, BGE-M3, Qwen3-Embedding-0.6B
+
 Each model folder contains its summary, run settings, and per-sample results. The two sets use different hardware and llama.cpp builds, so compare them with care. Latency and run time are specific to the test machine, and these results measure tool-call reliability only. See the [reproducibility guide](docs/REPRODUCING.md) for hardware, settings, and how to run the same tests.
 
 ## Run
