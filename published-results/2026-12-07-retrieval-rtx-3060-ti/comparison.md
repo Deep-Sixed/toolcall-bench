@@ -148,7 +148,7 @@ BGE-small was also run through a llama.cpp `llama-server` and compared with the 
 
 | | Result |
 |---|---|
-| Cosine to PyTorch embeddings | mean 1.0001; above 0.9997 for 99% of chunks; minimum 0.965 |
+| Cosine to PyTorch embeddings (both L2-normalized in float32) | mean 0.99999; at least 0.999997 for 99% of chunks; minimum 0.965 |
 | Normalization and pooling | both L2-normalized, both CLS pooling |
 | Identical token ids | 150/150 queries, 1,993/2,000 sampled chunks |
 | Same top-1 chunk | 149/150 questions |
@@ -164,7 +164,7 @@ BGE-small was also run through a llama.cpp `llama-server` and compared with the 
   - It rejects any input over its 512-token batch with an error. That was 10.3% of this corpus's chunks, which
     PyTorch truncates silently.
   - A client must truncate to 512 tokens (or chunk smaller). Sent as truncated token ids, those chunks match
-    PyTorch (minimum cosine 0.9995).
+    PyTorch (minimum cosine 0.999994).
 - **The server's existing workload was unaffected.** Both servers on the GPU stayed healthy throughout and
   were not restarted.
 
