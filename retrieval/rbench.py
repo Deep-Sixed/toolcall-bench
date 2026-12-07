@@ -608,34 +608,30 @@ def sparse_search(X, ids, q: dict, k):
     return [int(ids[i]) for i in top]
 
 
-def multivector_rerank(cfg, enc, ret, qs, runs, db):
+def multivector_rerank(cfg, enc, rets, qs, runs, db):
     """Rerank the union of the candidate retrievers' top `depth` chunks with BGE-M3 scores.
 
-    `weights` mixes dense, sparse and colbert scores (FlagEmbedding's weighted sum; default colbert only).
-    Candidate chunks are encoded on first use and cached; that encoding stands in for a stored multi-vector
-    index and is reported as candidate_encode_ms, outside ms, which covers query encoding and scoring."""
+    Each retriever's `weights` mixes dense, sparse and colbert scores (FlagEmbedding's weighted sum; default
+    colbert only). Retrievers with the same candidates, depth and max_seq share one encoding pass per query.
+    Candidate chunks are encoded per query (a stored multi-vector index of the whole corpus would be tens of
+    GB); that time is reported as candidate_encode_ms and excluded from ms, which covers query encoding and
+    scoring, i.e. what a deployment with a stored index would pay."""
     if not isinstance(enc, M3Encoder):
-        raise SystemExit(f"{ret['name']}: multivector needs the bge-m3 backend")
-    w = {"dense": 0.0, "sparse": 0.0, "colbert": 1.0, **ret.get("weights", {})}
-    depth = int(ret.get("depth", 100))
-    max_len = int(ret.get("max_seq", 512))
-    batch = int(ret.get("batch", 16))
-    store = {}
-    per = {}
+        raise SystemExit("multivector retrievers need the bge-m3 backend")
+    r0 = rets[0]
+    depth, max_len, batch = int(r0.get("depth", 100)), int(r0.get("max_seq", 512)), int(r0.get("batch", 16))
+    ws = {r["name"]: {"dense": 0.0, "sparse": 0.0, "colbert": 1.0, **r.get("weights", {})} for r in rets}
+    out = {r["name"]: {} for r in rets}
     for q in qs:
         cands = []
-        for c in ret["candidates"]:
-            for r in runs[c][q["qid"]]["ranked"][:depth]:
-                if r not in cands:
-                    cands.append(r)
-        missing = [r for r in cands if r not in store]
+        for c in r0["candidates"]:
+            for x in runs[c][q["qid"]]["ranked"][:depth]:
+                if x not in cands:
+                    cands.append(x)
         t = time.perf_counter()
-        if missing:
-            texts = [text_of({"header": h, "body": b}) for h, b in
-                     (db.execute("SELECT header, body FROM chunks WHERE rowid=?", (r,)).fetchone() for r in missing)]
-            out = enc.encode_all(texts, batch_size=batch, sparse=True, colbert=True, max_len=max_len)
-            for j, r in enumerate(missing):
-                store[r] = (out["dense"][j], out["sparse"][j], out["colbert"][j])
+        texts = [text_of({"header": h, "body": b}) for h, b in
+                 (db.execute("SELECT header, body FROM chunks WHERE rowid=?", (x,)).fetchone() for x in cands)]
+        co = enc.encode_all(texts, batch_size=batch, sparse=True, colbert=True, max_len=max_len) if cands else None
         if hasattr(enc, "sync"):
             enc.sync()
         t_cand = time.perf_counter() - t
@@ -646,23 +642,22 @@ def multivector_rerank(cfg, enc, ret, qs, runs, db):
         t_enc = time.perf_counter() - t
         t = time.perf_counter()
         qd, qsp, qc = qo["dense"][0], qo["sparse"][0], qo["colbert"][0]
-        scored = []
-        for r in cands:
-            d, sp, cb = store[r]
-            sc = 0.0
-            if w["dense"]:
-                sc += w["dense"] * float(qd @ d)
-            if w["sparse"]:
-                sc += w["sparse"] * sparse_score(qsp, sp)
-            if w["colbert"]:
-                sc += w["colbert"] * colbert_score(qc, cb)
-            scored.append((sc / sum(w.values()), r))
-        scored.sort(key=lambda x: (-x[0], x[1]))
-        t_s = time.perf_counter() - t
-        per[q["qid"]] = {"ranked": [r for _, r in scored][:cfg.top_n], "ms": (t_enc + t_s) * 1000,
-                         "encode_ms": t_enc * 1000, "search_ms": t_s * 1000, "candidate_encode_ms": t_cand * 1000,
-                         "candidates": len(cands)}
-    return per
+        parts = {"dense": [], "sparse": [], "colbert": []}
+        for j in range(len(cands)):
+            parts["dense"].append(float(qd @ co["dense"][j]))
+            parts["sparse"].append(sparse_score(qsp, co["sparse"][j]))
+            parts["colbert"].append(colbert_score(qc, co["colbert"][j]))
+        t_score = time.perf_counter() - t
+        for name, w in ws.items():
+            t = time.perf_counter()
+            tot = sum(w.values())
+            sc = [sum(w[m] * parts[m][j] for m in parts if w[m]) / tot for j in range(len(cands))]
+            ranked = [x for _, x in sorted(zip(sc, cands), key=lambda p: (-p[0], p[1]))][:cfg.top_n]
+            t_mix = time.perf_counter() - t
+            out[name][q["qid"]] = {"ranked": ranked, "ms": (t_enc + t_score + t_mix) * 1000, "encode_ms": t_enc * 1000,
+                                   "search_ms": (t_score + t_mix) * 1000, "candidate_encode_ms": t_cand * 1000,
+                                   "candidates": len(cands)}
+    return out
 
 
 def cmd_search(cfg, a):
@@ -694,18 +689,13 @@ def cmd_search(cfg, a):
             by_model[ret["model"]].append(ret)
         elif ret["type"] == "multivector":
             by_model[ret["model"]].append(ret)
-    rank_types = {"vector": 0, "sparse": 0, "multivector": 1}
     for model, rets in by_model.items():
         enc = load_encoder(cfg, model)
         mcfg = cfg.models[model]
         enc.encode(["warm up"], prompt=mcfg.get("query_prompt"))
         cache = {}
-        for ret in sorted(rets, key=lambda r: rank_types[r["type"]]):
+        for ret in rets:
             if ret["type"] == "multivector":
-                if not all(c in runs for c in ret["candidates"]):
-                    print("skip", ret["name"], "(a candidate retriever did not run)")
-                    continue
-                runs[ret["name"]] = multivector_rerank(cfg, enc, ret, qs, runs, db)
                 continue
             key = cfg.index_key(ret)
             if key not in cache:
@@ -741,6 +731,15 @@ def cmd_search(cfg, a):
                     rec["ranked"] = [members[w][0] for w in hits]
                 per[q["qid"]] = rec
             runs[ret["name"]] = per
+        groups = defaultdict(list)
+        for ret in rets:
+            if ret["type"] == "multivector":
+                if not all(c in runs for c in ret["candidates"]):
+                    print("skip", ret["name"], "(a candidate retriever did not run)")
+                    continue
+                groups[(tuple(ret["candidates"]), ret.get("depth", 100), ret.get("max_seq", 512))].append(ret)
+        for g in groups.values():
+            runs.update(multivector_rerank(cfg, enc, g, qs, runs, db))
         if hasattr(enc, "vram") and enc.vram():
             peak_vram = max(peak_vram or 0, enc.vram()["peak_mib"])
         del enc, cache
