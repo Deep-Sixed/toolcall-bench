@@ -1,0 +1,38 @@
+{
+  "name": "synthetic-gpu",
+  "corpus": {"docs": "../data/synthetic/docs.jsonl"},
+  "questions": "../data/synthetic/questions.jsonl",
+  "judgments": "../data/synthetic/judgments.jsonl",
+  "work_dir": "../work/synthetic-gpu",
+  "results_dir": "../results/synthetic-gpu",
+  "device": "auto",
+  "vram_fraction": 0.55,
+  "chunking": {"max_chars": 1200, "overlap_chars": 0, "header": true},
+  "models": {
+    "bge-small": {
+      "repo": "BAAI/bge-small-en-v1.5", "max_seq": 512, "batch": 64, "dtype": "float16",
+      "query_prompt": "Represent this sentence for searching relevant passages: "
+    },
+    "qwen3-0.6b": {
+      "repo": "Qwen/Qwen3-Embedding-0.6B", "max_seq": 512, "batch": 16, "batch_window": 1, "dtype": "float16",
+      "tokenizer_kwargs": {"padding_side": "left"},
+      "query_prompt": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:"
+    }
+  },
+  "windows": {"long24k": {"max_chars": 24000}},
+  "retrievers": [
+    {"name": "fts5_and", "type": "fts5", "query": "and"},
+    {"name": "fts5_or", "type": "fts5", "query": "or"},
+    {"name": "bge384", "type": "vector", "model": "bge-small", "dims": 384},
+    {"name": "qwen1024", "type": "vector", "model": "qwen3-0.6b", "dims": 1024},
+    {"name": "qwen512", "type": "vector", "model": "qwen3-0.6b", "dims": 512},
+    {"name": "qwen1024_task_prompt", "type": "vector", "model": "qwen3-0.6b", "dims": 1024,
+     "query_prompt": "Instruct: Given a question about past project decisions, designs and discussions, retrieve the passages that answer it\nQuery:"},
+    {"name": "qwen1024_long", "type": "vector", "model": "qwen3-0.6b", "dims": 1024, "window": "long24k", "max_seq": 8192},
+    {"name": "hybrid_bge384_or", "type": "hybrid", "members": ["bge384", "fts5_or"], "rrf_k": 60},
+    {"name": "hybrid_qwen1024_or", "type": "hybrid", "members": ["qwen1024", "fts5_or"], "rrf_k": 60},
+    {"name": "hybrid_qwen512_or", "type": "hybrid", "members": ["qwen512", "fts5_or"], "rrf_k": 60}
+  ],
+  "eval": {"k": 10, "bootstrap": 10000, "references": ["fts5_or", "bge384"], "pool_depth": 3},
+  "top_n": 100
+}
