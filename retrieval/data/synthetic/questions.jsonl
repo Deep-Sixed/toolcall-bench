@@ -1,0 +1,24 @@
+{"qid": "S001", "category": "exact_identifier", "query": "What is Lantern's default HTTP port?", "relevant": {"doc-config": 2}, "evidence_text": ["The default port is 2342"]}
+{"qid": "S002", "category": "exact_identifier", "query": "What does LANTERN_TRASH_DAYS control and what is its default?", "relevant": {"doc-config": 2}, "evidence_text": ["LANTERN_TRASH_DAYS"]}
+{"qid": "S003", "category": "exact_identifier", "query": "What is the name of the session cookie?", "relevant": {"adr-005": 2, "doc-api": 1}, "evidence_text": ["cookie named lantern_session"]}
+{"qid": "S004", "category": "exact_identifier", "query": "Which libheif version fixed the HEIC import stall?", "relevant": {"issue-212": 2}, "evidence_text": ["libheif to 1.18.2"]}
+{"qid": "S005", "category": "exact_identifier", "query": "Which migration corrected photos placed at 0,0?", "relevant": {"issue-245": 2}, "evidence_text": ["migration 0019"]}
+{"qid": "S006", "category": "exact_identifier", "query": "Which registry and tags are release images published with?", "relevant": {"chat-0318": 2}, "evidence_text": ["registry.example.com/lantern/server"]}
+{"qid": "S007", "category": "paraphrase", "query": "Why are we not using a separate queue service like Redis for background work?", "relevant": {"adr-004": 2}, "evidence_text": ["another service doubles the support burden"]}
+{"qid": "S008", "category": "paraphrase", "query": "How do I copy the database safely without shutting the server down?", "relevant": {"chat-0422": 2}, "evidence_text": ["online backup API"]}
+{"qid": "S009", "category": "paraphrase", "query": "Why did some pictures show up in the middle of the sea on the map?", "relevant": {"issue-245": 2}, "evidence_text": ["store latitude and longitude as 0"]}
+{"qid": "S010", "category": "paraphrase", "query": "How are burst shots and edited copies grouped together?", "relevant": {"doc-dedup": 2}, "evidence_text": ["Hamming distance is 6 or less"]}
+{"qid": "S011", "category": "paraphrase", "query": "Why did the server get killed on a small single-board computer during imports?", "relevant": {"chat-0601": 2}, "evidence_text": ["about 190 MB decoded"]}
+{"qid": "S012", "category": "paraphrase", "query": "Why don't we use JWTs for login sessions?", "relevant": {"adr-005": 2}, "evidence_text": ["revocation must be instant"]}
+{"qid": "S013", "category": "paraphrase", "query": "How long do shared album links stay valid by default?", "relevant": {"chat-0318": 2}, "evidence_text": ["default to 14 days"]}
+{"qid": "S014", "category": "superseded_decision", "query": "Where are thumbnails stored?", "relevant": {"adr-007": 2, "adr-001": 1, "chat-0422": 1}, "evidence_text": ["cache/thumbs/"], "current": ["adr-007"], "superseded": ["adr-001"]}
+{"qid": "S015", "category": "superseded_decision", "query": "What cosine similarity threshold merges face clusters?", "relevant": {"adr-009": 2, "adr-003": 1}, "evidence_text": ["raise the merge threshold to 0.71"], "current": ["adr-009"], "superseded": ["adr-003"]}
+{"qid": "S016", "category": "superseded_decision", "query": "What is the default number of concurrent background jobs?", "relevant": {"doc-config": 2, "chat-0601": 2, "adr-004": 1}, "evidence_text": ["Default 2, or 1 on machines"]}
+{"qid": "S017", "category": "cross_document", "query": "What should a backup include and what can be skipped?", "relevant": {"chat-0422": 2, "adr-007": 1}, "evidence_text": ["The originals directory, lantern.db and config.toml"]}
+{"qid": "S018", "category": "cross_document", "query": "How will semantic search be combined with keyword search?", "relevant": {"issue-271": 2, "issue-260": 1}, "evidence_text": ["reciprocal rank fusion"]}
+{"qid": "S019", "category": "cross_document", "query": "What determines how much RAM face detection needs, and what was changed?", "relevant": {"chat-0601": 2, "doc-config": 1}, "evidence_text": ["decode at most 4096 px"]}
+{"qid": "S020", "category": "temporal", "query": "When was release 0.4 scheduled to ship after the HEIC delay?", "relevant": {"chat-0318": 2, "issue-212": 1}, "evidence_text": ["0.4 on the 24th"]}
+{"qid": "S021", "category": "temporal", "query": "What was the original face merge threshold before it was changed in May?", "relevant": {"adr-003": 2, "adr-009": 1}, "evidence_text": ["above 0.62"]}
+{"qid": "S022", "category": "exact_identifier", "query": "What Argon2id parameters are used for password hashes?", "relevant": {"adr-005": 2}, "evidence_text": ["m=64 MiB, t=3, p=1"]}
+{"qid": "S023", "category": "paraphrase", "query": "How fast should free-text search become after the change from LIKE queries?", "relevant": {"issue-260": 2}, "evidence_text": ["under 50 ms"]}
+{"qid": "S024", "category": "exact_identifier", "query": "What is the API page size limit?", "relevant": {"doc-api": 2}, "evidence_text": ["capped at 500"]}
