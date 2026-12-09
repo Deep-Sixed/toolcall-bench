@@ -22,7 +22,7 @@ Retrieval setups (SQLite FTS5 keyword search, embedding search and hybrids, with
 
 Mixture-of-experts inference with SSD expert streaming versus plain llama.cpp is compared with [ssd-offload/](ssd-offload/README.md):
 
-- [InferSSD vs llama.cpp on a 4-core laptop CPU with NVMe](published-results/2026-12-09-inferssd-vs-llamacpp-cpu-nvme/comparison.md): Qwen3.6-35B-A3B UD-Q4_K_XL; four configurations including a memory-capped streaming run
+- [InferSSD vs llama.cpp on a 4-core laptop CPU with NVMe](published-results/2026-12-09-inferssd-vs-llamacpp-cpu-nvme/comparison.md): Qwen3.6-35B-A3B UD-Q4_K_XL; five configurations, including a memory-capped streaming run and llama.cpp with the model larger than RAM
 
 Each model folder contains its summary, run settings, and per-sample results. The two sets use different hardware and llama.cpp builds, so compare them with care. Latency and run time are specific to the test machine, and these results measure tool-call reliability only. See the [reproducibility guide](docs/REPRODUCING.md) for hardware, settings, and how to run the same tests.
 

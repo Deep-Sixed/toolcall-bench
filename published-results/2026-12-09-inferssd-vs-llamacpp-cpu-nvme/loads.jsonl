@@ -2,3 +2,4 @@
 {"label": "B_inferssd_cpu_fullram", "ready_s": null, "expert_preload_s": 15.3, "expert_preload_bytes": 18753908736}
 {"label": "C_inferssd_cpu_cap8g", "ready_s": 14.1, "expert_preload_s": 5.3, "expert_preload_bytes": 6537289728}
 {"label": "D_llamacpp_cpu", "ready_s": 39.7}
+{"label": "D_llamacpp_cpu_wsl", "ready_s": 62.3, "note": "config E: WSL2, 15.5 GB RAM visible"}
