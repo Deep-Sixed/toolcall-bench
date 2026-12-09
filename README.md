@@ -20,6 +20,10 @@ Retrieval setups (SQLite FTS5 keyword search, embedding search and hybrids, with
 
 - [Project-history retrieval on RTX 3060 Ti, 8 GB](published-results/2026-12-07-retrieval-rtx-3060-ti/comparison.md): FTS5, BGE-small-en-v1.5, Qwen3-Embedding-0.6B, BGE-M3 (dense, sparse, multi-vector, 8,192-token windows) and hybrids on 150 hand-checked questions
 
+Mixture-of-experts inference with SSD expert streaming versus plain llama.cpp is compared with [ssd-offload/](ssd-offload/README.md):
+
+- [InferSSD vs llama.cpp on a 4-core laptop CPU with NVMe](published-results/2026-12-09-inferssd-vs-llamacpp-cpu-nvme/comparison.md): Qwen3.6-35B-A3B UD-Q4_K_XL; four configurations including a memory-capped streaming run
+
 Each model folder contains its summary, run settings, and per-sample results. The two sets use different hardware and llama.cpp builds, so compare them with care. Latency and run time are specific to the test machine, and these results measure tool-call reliability only. See the [reproducibility guide](docs/REPRODUCING.md) for hardware, settings, and how to run the same tests.
 
 ## Run
