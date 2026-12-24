@@ -12,7 +12,7 @@ Published comparisons:
 - [RTX 3060 Ti, 8 GB](published-results/2026-11-21-rtx-3060-ti/comparison.md): ten local GGUF models on llama.cpp b9862
 - [llama.cpp v1.0.0](published-results/2026-11-21-llama-v1.0.0/comparison.md): thirteen new models across both GPUs, plus v1.0.0 reruns of the earlier models except Qwen3.6 35B
 
-Each model folder contains its summary, run settings, and per-sample results. The two sets use different hardware and llama.cpp builds, so compare them with care. Latency and run time are specific to the test machine, and these results measure tool-call reliability only. See the [reproducibility guide](docs/REPRODUCING.md) for hardware, settings, and how to run the same tests.
+Each model folder contains its summary, run settings, and per-sample results. The sets use different hardware and llama.cpp builds, so compare them with care. Latency and run time are specific to the test machine, and these results measure tool-call reliability only. See the [reproducibility guide](docs/REPRODUCING.md) for hardware, settings, and how to run the same tests.
 
 ## Run
 
@@ -46,7 +46,11 @@ If a model in a comparison fails to load, the rest still run. The failed model i
 
 Use `npm run bench -- --help` for all options. Defaults are temperature 0, seed 42, reasoning off, 8,192 context, 1,024 output tokens, and a 180-second timeout per sample.
 
-The runner starts its own loopback-only `llama-server` on a free port and stops only that process. It refuses to start when less than 3,000 MiB of VRAM is free.
+The runner starts its own loopback-only `llama-server` on a free port and stops only that process. It refuses to start when less than 3,000 MiB of VRAM is free on the first NVIDIA GPU. Without `nvidia-smi` it prints a warning and skips that check.
+
+To run it from a script or service manager, call `node bench.mjs` directly instead of `npm run bench`, so that signals reach the runner. Under npm on Linux and macOS, the runner also stops if npm itself is killed.
+
+`--limit` and `--scenario` select part of the suite. `run.json` records them, and the reports are marked as a partial run.
 
 ## Scoring
 

@@ -164,6 +164,29 @@ test("every failure stays in the denominator", () => {
   assert.deepEqual(summary.failures, { format: 1, wrong_value: 1, truncated: 1, infrastructure: 3 });
 });
 
+test("skipped samples do not pull the median latency to zero", () => {
+  const rows = [["transport_error", 100], ["not_run", 0], ["not_run", 0]].map(([category, latencyMs]) => ({
+    category, latencyMs, variant: "v", scenario: "s",
+  }));
+  assert.equal(summarize(rows).median_latency_ms, 100);
+});
+
+test("partial runs are labelled and full runs are not", () => {
+  const summary = summarize([{ category: "pass", variant: "v", scenario: "s", latencyMs: 1 }]);
+  const metadata = {
+    label: "m",
+    settings: { reasoning: "off", ctx: 1, max_tokens: 1, seed: 1 },
+    upstream: { repository: "r", commit: "c" },
+    sample_count: 1,
+    suite_size: 135,
+    selection: { limit: 1, scenario: ["bash_plain"] },
+  };
+  const partial = renderMarkdown(metadata, summary);
+  assert.match(partial, /1 of 135 samples \(--scenario bash_plain, --limit 1\)/u);
+  assert.match(partial, /All selected samples completed/u);
+  assert.doesNotMatch(renderMarkdown({ ...metadata, sample_count: 135 }, summary), /Partial|selected/u);
+});
+
 test("unknown categories cannot silently disappear", () => {
   assert.throws(
     () => summarize([{ category: "surprise", variant: "v", scenario: "s", latencyMs: 1 }]),

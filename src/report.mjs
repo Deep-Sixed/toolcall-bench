@@ -63,7 +63,9 @@ export function summarize(results) {
     categories,
     by_variant: tally(results, "variant"),
     by_scenario: tally(results, "scenario"),
-    median_latency_ms: median(results.map((result) => result.latencyMs)),
+    median_latency_ms: median(
+      results.filter(({ category }) => category !== "not_run").map((result) => result.latencyMs)
+    ),
     median_generation_tokens_per_second: median(
       results.map((result) => result.timings?.predicted_per_second)
     ),
@@ -73,14 +75,28 @@ export function summarize(results) {
 const percent = (value) => `${(value * 100).toFixed(1)}%`;
 const ratio = ({ passed, total }) => `${passed}/${total} (${percent(passed / total)})`;
 
+// Describes a --limit or --scenario run, or returns null for the whole suite.
+export function partialRunNote({ sample_count: count, suite_size: size, selection }) {
+  if (size === undefined || count >= size) {
+    return null;
+  }
+  const flags = [
+    ...(selection.scenario ?? []).map((name) => `--scenario ${name}`),
+    ...(selection.limit === null ? [] : [`--limit ${selection.limit}`]),
+  ];
+  return `**Partial run:** ${count} of ${size} samples (${flags.join(", ")}). Do not compare this score with full runs.`;
+}
+
 export function renderMarkdown(metadata, summary) {
+  const partial = partialRunNote(metadata);
   const lines = [
     `# Tool-call benchmark: ${metadata.label}`,
     "",
     `**Score: ${summary.passed}/${summary.total} (${percent(summary.pass_rate)})**`,
     "",
+    ...(partial ? [partial, ""] : []),
     summary.complete
-      ? "All samples completed. Every failure below is included in the score."
+      ? `All ${partial ? "selected " : ""}samples completed. Every failure below is included in the score.`
       : `**Incomplete run:** ${summary.failures.infrastructure} samples hit infrastructure failures. They count as failed, so do not compare this score as a clean result.`,
     "",
     "| Result | Count |",
@@ -117,7 +133,7 @@ export function renderMarkdown(metadata, summary) {
   return lines.join("\n");
 }
 
-export function renderComparison(rows) {
+export function renderComparison(rows, partial = null) {
   const sorted = rows
     .filter((row) => row.summary)
     .sort((a, b) => b.summary.pass_rate - a.summary.pass_rate);
@@ -125,6 +141,7 @@ export function renderComparison(rows) {
   return [
     "# Tool-call comparison",
     "",
+    ...(partial ? [partial, ""] : []),
     "| Model | Score | Format | Wrong value | Truncated | Infrastructure | Complete |",
     "|---|---:|---:|---:|---:|---:|---|",
     ...sorted.map(({ label, summary }) => {
