@@ -21,9 +21,9 @@ const USAGE = `Usage:
 Options:
   --limit N               Run only the first N samples
   --scenario NAME         Run one scenario (repeatable)
-  --ctx N                 Context size (default 8192)
+  --ctx N                 Context size (default 8192; --model only)
   --max-tokens N          Output limit per sample (default 1024)
-  --reasoning MODE        on, off or auto (default off)
+  --reasoning MODE        on, off or auto (default off; --model only)
   --seed N                Request and server seed (default 42)
   --timeout-sec N         Timeout per sample (default 180)
   --min-free-vram-mib N   Refuse to start below this free VRAM (default 3000)
@@ -46,9 +46,9 @@ function options() {
       label: { type: "string" },
       limit: { type: "string" },
       scenario: { type: "string", multiple: true, default: [] },
-      ctx: { type: "string", default: "8192" },
+      ctx: { type: "string" },
       "max-tokens": { type: "string", default: "1024" },
-      reasoning: { type: "string", default: "off" },
+      reasoning: { type: "string" },
       seed: { type: "string", default: "42" },
       "timeout-sec": { type: "string", default: "180" },
       "min-free-vram-mib": { type: "string", default: "3000" },
@@ -67,6 +67,13 @@ function options() {
   if (values.url && !values.label) {
     throw new Error("--url requires --label");
   }
+  for (const name of ["ctx", "reasoning"]) {
+    if (values.url && values[name] !== undefined) {
+      console.error(`Warning: --${name} has no effect with --url; set it on that server.`);
+    }
+  }
+  values.ctx ??= "8192";
+  values.reasoning ??= "off";
   if (!["on", "off", "auto"].includes(values.reasoning)) {
     throw new Error("--reasoning must be on, off or auto");
   }
@@ -131,9 +138,10 @@ async function benchmarkTarget(target, config, cases, upstream) {
       server: properties,
       started_at: new Date().toISOString(),
       settings: {
-        ctx: config.ctx,
+        // An external server was started with its own context and reasoning mode.
+        ctx: server ? config.ctx : (properties?.n_ctx ?? null),
         max_tokens: config.maxTokens,
-        reasoning: config.reasoning,
+        reasoning: server ? config.reasoning : null,
         seed: config.seed,
         temperature: 0,
         timeout_ms: config.timeoutMs,
@@ -196,7 +204,13 @@ async function main() {
 
   const rows = [];
   for (const target of targets) {
-    rows.push(await benchmarkTarget(target, config, cases, upstream));
+    try {
+      rows.push(await benchmarkTarget(target, config, cases, upstream));
+    } catch (error) {
+      // One model that will not load must not cost the others their results.
+      console.error(`Error: ${target.label}: ${error.message}`);
+      rows.push({ label: target.label, error: error.message });
+    }
   }
   const comparison = renderComparison(rows);
   if (rows.length > 1) {
@@ -204,7 +218,11 @@ async function main() {
     writeFileSync(join(resolve(config.out), "comparison.md"), comparison);
   }
   console.log(comparison);
-  process.exitCode = rows.every((row) => row.summary.complete) ? 0 : 2;
+  if (rows.some((row) => !row.summary)) {
+    process.exitCode = 1;
+  } else {
+    process.exitCode = rows.every((row) => row.summary.complete) ? 0 : 2;
+  }
 }
 
 main().catch((error) => {

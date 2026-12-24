@@ -9,7 +9,7 @@
   },
   "scripts": {
     "bench": "node --disable-warning=ExperimentalWarning bench.mjs",
-    "test": "node --disable-warning=ExperimentalWarning --test test/suite.test.mjs"
+    "test": "node --disable-warning=ExperimentalWarning --test test/suite.test.mjs test/runner.test.mjs"
   },
   "license": "Apache-2.0"
 }

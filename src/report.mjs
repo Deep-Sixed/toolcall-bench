@@ -108,8 +108,8 @@ export function renderMarkdown(metadata, summary) {
     "## Run",
     "",
     `- Model: \`${metadata.model_path ?? metadata.label}\``,
-    `- Reasoning: ${metadata.settings.reasoning}`,
-    `- Context: ${metadata.settings.ctx}, max tokens: ${metadata.settings.max_tokens}, seed: ${metadata.settings.seed}`,
+    `- Reasoning: ${metadata.settings.reasoning ?? "unknown (external server)"}`,
+    `- Context: ${metadata.settings.ctx ?? "unknown"}, max tokens: ${metadata.settings.max_tokens}, seed: ${metadata.settings.seed}`,
     `- Median latency: ${summary.median_latency_ms ?? "n/a"} ms`,
     `- Upstream cases: ${metadata.upstream.repository} at \`${metadata.upstream.commit}\``,
     "",
@@ -118,7 +118,10 @@ export function renderMarkdown(metadata, summary) {
 }
 
 export function renderComparison(rows) {
-  const sorted = [...rows].sort((a, b) => b.summary.pass_rate - a.summary.pass_rate);
+  const sorted = rows
+    .filter((row) => row.summary)
+    .sort((a, b) => b.summary.pass_rate - a.summary.pass_rate);
+  const failed = rows.filter((row) => !row.summary);
   return [
     "# Tool-call comparison",
     "",
@@ -128,6 +131,10 @@ export function renderComparison(rows) {
       const { format, wrong_value: wrongValue, truncated, infrastructure } = summary.failures;
       return `| ${label} | ${summary.passed}/${summary.total} (${percent(summary.pass_rate)}) | ${format} | ${wrongValue} | ${truncated} | ${infrastructure} | ${summary.complete ? "yes" : "no"} |`;
     }),
+    ...failed.map(({ label }) => `| ${label} | not scored | - | - | - | - | no |`),
+    ...(failed.length > 0
+      ? ["", "Not scored:", "", ...failed.map(({ label, error }) => `- ${label}: ${error}`)]
+      : []),
     "",
   ].join("\n");
 }

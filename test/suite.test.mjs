@@ -115,6 +115,30 @@ test("classifies server and response failures", () => {
   );
 });
 
+test("model output the server cannot parse is a format failure, not infrastructure", () => {
+  const body = {
+    error: {
+      code: 500,
+      message: "The model produced output that does not match the expected peg-native format",
+      type: "server_error",
+    },
+  };
+  const { category } = classifyResponse(READ_STRICT, 500, body);
+  assert.equal(category, "unparsed_output");
+  const summary = summarize([{ category, variant: "v", scenario: "s", latencyMs: 1 }]);
+  assert.equal(summary.failures.format, 1);
+  assert.equal(summary.complete, true);
+});
+
+test("keeps reasoning text, including on truncated samples", () => {
+  const body = response([], "length");
+  body.choices[0].message.reasoning_content = "let me think";
+  const result = classifyResponse(READ_STRICT, 200, body);
+  assert.equal(result.category, "truncated");
+  assert.equal(result.reasoning, "let me think");
+  assert.equal(classifyResponse(READ_STRICT, 200, response([])).reasoning, null);
+});
+
 test("every failure stays in the denominator", () => {
   const rows = [
     ["pass", 2],
@@ -207,6 +231,28 @@ test("timeouts are recorded as failures", async () => {
     (baseUrl) => runSuite({ baseUrl, cases: [READ_STRICT], model: "mock", timeoutMs: 50 })
   );
   assert.equal(results[0].category, "timeout");
+});
+
+test("a timeout while the body is arriving is still a timeout", async () => {
+  const results = await withServer(
+    (req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.write("{");
+    },
+    (baseUrl) => runSuite({ baseUrl, cases: [READ_STRICT], model: "mock", timeoutMs: 200 })
+  );
+  assert.equal(results[0].category, "timeout");
+});
+
+test("a dropped connection is a transport error", async () => {
+  const results = await withServer(
+    (req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.write("{", () => res.destroy());
+    },
+    (baseUrl) => runSuite({ baseUrl, cases: [READ_STRICT], model: "mock" })
+  );
+  assert.equal(results[0].category, "transport_error");
 });
 
 test("stops after repeated transport errors and counts the rest as not run", async () => {
