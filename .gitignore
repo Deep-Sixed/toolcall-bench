@@ -1,2 +1,5 @@
 results/
 node_modules/
+retrieval/work/
+__pycache__/
+.pytest_cache/

@@ -12,6 +12,18 @@ Published comparisons:
 - [RTX 3060 Ti, 8 GB](published-results/2026-11-21-rtx-3060-ti/comparison.md): ten local GGUF models on llama.cpp b9862
 - [llama.cpp v1.0.0](published-results/2026-11-21-llama-v1.0.0/comparison.md): thirteen new models across both GPUs, plus v1.0.0 reruns of the earlier models except Qwen3.6 35B
 
+Embedding models are benchmarked separately for retrieval quality, speed and VRAM; see [embeddings/](embeddings/README.md):
+
+- [Embeddings on RTX 3060 Ti, 8 GB](published-results/2026-12-07-embeddings-rtx-3060-ti/comparison.md): all-MiniLM-L6-v2, BGE-small-en-v1.5, Nomic Embed Text v1.5, BGE-M3, Qwen3-Embedding-0.6B
+
+Retrieval setups (SQLite FTS5 keyword search, embedding search and hybrids, with configurable chunking, dimensions and context windows) are benchmarked on your own corpus with [retrieval/](retrieval/README.md):
+
+- [Project-history retrieval on RTX 3060 Ti, 8 GB](published-results/2026-12-07-retrieval-rtx-3060-ti/comparison.md): FTS5, BGE-small-en-v1.5, Qwen3-Embedding-0.6B, BGE-M3 (dense, sparse, multi-vector, 8,192-token windows) and hybrids on 150 hand-checked questions
+
+Mixture-of-experts inference with SSD expert streaming versus plain llama.cpp is compared with [ssd-offload/](ssd-offload/README.md):
+
+- [InferSSD vs llama.cpp on a 4-core laptop CPU with NVMe](published-results/2026-12-09-inferssd-vs-llamacpp-cpu-nvme/comparison.md): Qwen3.6-35B-A3B UD-Q4_K_XL; five configurations, including a memory-capped streaming run and llama.cpp with the model larger than RAM
+
 Each model folder contains its summary, run settings, and per-sample results. The two sets use different hardware and llama.cpp builds, so compare them with care. Latency and run time are specific to the test machine, and these results measure tool-call reliability only. See the [reproducibility guide](docs/REPRODUCING.md) for hardware, settings, and how to run the same tests.
 
 ## Run

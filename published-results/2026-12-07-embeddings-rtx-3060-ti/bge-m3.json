@@ -1,0 +1,62 @@
+{
+  "model": "bge-m3",
+  "repo": "BAAI/bge-m3",
+  "revision": "5617a9f61b028005a4858fdac845db406aefb181",
+  "native_dims": 1024,
+  "max_seq_length": 512,
+  "dtype": "float16",
+  "batch_size": 32,
+  "query_prompt": {},
+  "doc_prompt": {},
+  "load_seconds": 64.41,
+  "weights_vram_mib": 1083,
+  "versions": {
+    "torch": "2.15.0+cu132",
+    "cuda": "13.2",
+    "transformers": "5.26.0",
+    "sentence_transformers": "6.3.0",
+    "python": "3.12.3"
+  },
+  "datasets": {
+    "scifact": {
+      "docs": 5183,
+      "queries": 300,
+      "metrics": {
+        "1024": {
+          "ndcg@10": 0.6415,
+          "recall@100": 0.9037,
+          "mrr@10": 0.6081
+        }
+      },
+      "corpus_encode_seconds": 50.92,
+      "corpus_docs_per_second": 101.8,
+      "query_batch_per_second": 829.7,
+      "single_query_latency_ms": {
+        "n": 200,
+        "p50": 29.62,
+        "p95": 35.12
+      }
+    },
+    "nfcorpus": {
+      "docs": 3633,
+      "queries": 323,
+      "metrics": {
+        "1024": {
+          "ndcg@10": 0.3177,
+          "recall@100": 0.2838,
+          "mrr@10": 0.5235
+        }
+      },
+      "corpus_encode_seconds": 37.6,
+      "corpus_docs_per_second": 96.6,
+      "query_batch_per_second": 951.9,
+      "single_query_latency_ms": {
+        "n": 200,
+        "p50": 28.29,
+        "p95": 33.4
+      }
+    }
+  },
+  "peak_vram_mib": 1476,
+  "gpu": "NVIDIA GeForce RTX 3060 Ti"
+}

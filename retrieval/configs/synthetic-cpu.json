@@ -1,0 +1,23 @@
+{
+  "name": "synthetic-cpu",
+  "corpus": {"docs": "../data/synthetic/docs.jsonl"},
+  "questions": "../data/synthetic/questions.jsonl",
+  "judgments": "../data/synthetic/judgments.jsonl",
+  "work_dir": "../work/synthetic-cpu",
+  "results_dir": "../results/synthetic-cpu",
+  "chunking": {"max_chars": 600, "overlap_chars": 0, "header": true},
+  "models": {
+    "hash": {"backend": "hashing", "dims": 512}
+  },
+  "windows": {"doc": {"max_chars": 4000}},
+  "retrievers": [
+    {"name": "fts5_and", "type": "fts5", "query": "and"},
+    {"name": "fts5_or", "type": "fts5", "query": "or"},
+    {"name": "hash512", "type": "vector", "model": "hash", "dims": 512},
+    {"name": "hash128", "type": "vector", "model": "hash", "dims": 128},
+    {"name": "hash512_doc", "type": "vector", "model": "hash", "window": "doc"},
+    {"name": "hybrid_hash512_or", "type": "hybrid", "members": ["hash512", "fts5_or"], "rrf_k": 60}
+  ],
+  "eval": {"k": 10, "bootstrap": 2000, "references": ["fts5_or"], "pool_depth": 3},
+  "top_n": 100
+}

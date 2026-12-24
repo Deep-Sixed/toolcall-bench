@@ -1,0 +1,84 @@
+{
+  "model": "Qwen3-Embedding-0.6B",
+  "repo": "Qwen/Qwen3-Embedding-0.6B",
+  "revision": "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
+  "native_dims": 1024,
+  "max_seq_length": 512,
+  "dtype": "float16",
+  "batch_size": 32,
+  "query_prompt": {
+    "prompt_name": "query"
+  },
+  "doc_prompt": {},
+  "load_seconds": 36.45,
+  "weights_vram_mib": 1136,
+  "versions": {
+    "torch": "2.15.0+cu132",
+    "cuda": "13.2",
+    "transformers": "5.26.0",
+    "sentence_transformers": "6.3.0",
+    "python": "3.12.3"
+  },
+  "datasets": {
+    "scifact": {
+      "docs": 5183,
+      "queries": 300,
+      "metrics": {
+        "1024": {
+          "ndcg@10": 0.6998,
+          "recall@100": 0.9533,
+          "mrr@10": 0.6672
+        },
+        "512": {
+          "ndcg@10": 0.6909,
+          "recall@100": 0.9433,
+          "mrr@10": 0.6518
+        },
+        "256": {
+          "ndcg@10": 0.6655,
+          "recall@100": 0.93,
+          "mrr@10": 0.6264
+        }
+      },
+      "corpus_encode_seconds": 112.8,
+      "corpus_docs_per_second": 45.9,
+      "query_batch_per_second": 320.0,
+      "single_query_latency_ms": {
+        "n": 200,
+        "p50": 59.63,
+        "p95": 68.89
+      }
+    },
+    "nfcorpus": {
+      "docs": 3633,
+      "queries": 323,
+      "metrics": {
+        "1024": {
+          "ndcg@10": 0.3562,
+          "recall@100": 0.3279,
+          "mrr@10": 0.561
+        },
+        "512": {
+          "ndcg@10": 0.3455,
+          "recall@100": 0.3174,
+          "mrr@10": 0.5409
+        },
+        "256": {
+          "ndcg@10": 0.3296,
+          "recall@100": 0.3037,
+          "mrr@10": 0.5203
+        }
+      },
+      "corpus_encode_seconds": 87.58,
+      "corpus_docs_per_second": 41.5,
+      "query_batch_per_second": 377.8,
+      "single_query_latency_ms": {
+        "n": 200,
+        "p50": 67.92,
+        "p95": 78.25
+      }
+    }
+  },
+  "peak_vram_mib": 1610,
+  "gpu": "NVIDIA GeForce RTX 3060 Ti"
+}
