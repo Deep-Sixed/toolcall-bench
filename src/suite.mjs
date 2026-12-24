@@ -1,3 +1,6 @@
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
+
 import {
   TOOLCALL_FORMAT_CASES,
   variantLabel,
@@ -16,6 +19,7 @@ export const FORMAT_CATEGORIES = new Set([
   "invalid_json",
   "schema_violation",
   "call_count",
+  "unparsed_output",
 ]);
 export const MODEL_CATEGORIES = new Set(["wrong_value"]);
 export const LIMIT_CATEGORIES = new Set(["truncated"]);
@@ -47,6 +51,11 @@ export function buildRequest(entry, { model, maxTokens, seed }) {
   };
 }
 
+// llama-server answers HTTP 500 when its chat parser cannot read what the model
+// wrote. That is a model, template or parser failure, not a broken server.
+const UNPARSED_OUTPUT =
+  /model produced output that does not match the expected|Failed to parse input at pos/u;
+
 function outcome(category, detail, extra = {}) {
   return { category, detail: String(detail).slice(0, 2000), ...extra };
 }
@@ -76,6 +85,9 @@ export function classifyResponse(entry, status, body) {
   if (status === 400 || status === 422) {
     return outcome("request_rejected", `HTTP ${status}: ${JSON.stringify(body)}`);
   }
+  if (status === 500 && UNPARSED_OUTPUT.test(body?.error?.message ?? "")) {
+    return outcome("unparsed_output", `HTTP ${status}: ${JSON.stringify(body)}`);
+  }
   if (status < 200 || status >= 300) {
     return outcome("server_error", `HTTP ${status}: ${JSON.stringify(body)}`);
   }
@@ -89,6 +101,11 @@ export function classifyResponse(entry, status, body) {
     usage: body.usage ?? null,
     timings: body.timings ?? null,
     content: typeof choice.message.content === "string" ? choice.message.content : null,
+    // Shows when a model reasoned even though the run asked for reasoning off.
+    reasoning:
+      typeof choice.message.reasoning_content === "string"
+        ? choice.message.reasoning_content
+        : null,
   };
 
   let toolCalls;
@@ -118,6 +135,27 @@ export function classifyResponse(entry, status, body) {
   return outcome(category, score.explanation, metrics);
 }
 
+// The built-in fetch gives up after 300 seconds without response headers, whatever
+// the signal says, and a non-streaming reply sends none until generation is done.
+function httpFetch(url, { method, headers, body, signal }) {
+  const send = new URL(url).protocol === "https:" ? httpsRequest : httpRequest;
+  return new Promise((resolve, reject) => {
+    const fail = (error) => reject(signal.aborted ? signal.reason : error);
+    const request = send(url, { method, headers, signal, agent: false }, (response) => {
+      const chunks = [];
+      response.on("data", (chunk) => chunks.push(chunk));
+      response.once("error", fail);
+      response.once("end", () => {
+        const text = Buffer.concat(chunks).toString("utf8");
+        const status = response.statusCode;
+        resolve({ status, ok: status >= 200 && status < 300, text: async () => text });
+      });
+    });
+    request.once("error", fail);
+    request.end(body);
+  });
+}
+
 export async function runSuite({
   baseUrl,
   cases = TOOLCALL_FORMAT_CASES,
@@ -127,7 +165,7 @@ export async function runSuite({
   timeoutMs = 180_000,
   maxConsecutiveTransportErrors = 3,
   onResult = () => {},
-  fetchImpl = fetch,
+  fetchImpl = httpFetch,
 }) {
   const results = [];
   const url = `${baseUrl.replace(/\/+$/u, "")}/v1/chat/completions`;

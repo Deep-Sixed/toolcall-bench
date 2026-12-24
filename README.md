@@ -40,6 +40,10 @@ Run the tests:
 npm test
 ```
 
+With `--url`, the server keeps its own context size and reasoning mode, so `--ctx` and `--reasoning` have no effect. The report shows the context the server reports and marks reasoning as unknown.
+
+If a model in a comparison fails to load, the rest still run. The failed model is listed as not scored and the exit code is 1.
+
 Use `npm run bench -- --help` for all options. Defaults are temperature 0, seed 42, reasoning off, 8,192 context, 1,024 output tokens, and a 180-second timeout per sample.
 
 The runner starts its own loopback-only `llama-server` on a free port and stops only that process. It refuses to start when less than 3,000 MiB of VRAM is free.
@@ -51,14 +55,16 @@ The score is `passed / all selected samples`. Nothing is dropped from the denomi
 | Group | Results | Usually means |
 |---|---|---|
 | Pass | `pass` | The call was valid and correct |
-| Format | `no_tool_call`, `unknown_tool`, `invalid_json`, `schema_violation`, `call_count` | A model, template, parser, or decoding problem |
+| Format | `no_tool_call`, `unknown_tool`, `invalid_json`, `schema_violation`, `call_count`, `unparsed_output` | A model, template, parser, or decoding problem |
 | Wrong value | `wrong_value` | The call was valid but had the wrong content |
 | Truncated | `truncated` | The output reached the token limit |
 | Infrastructure | `request_rejected`, `server_error`, `timeout`, `transport_error`, `malformed_response`, `scorer_error`, `not_run` | The run is marked incomplete |
 
 The three `*_wrong_type_requested` scenarios deliberately ask for the wrong JSON type. They pass only when the serving stack enforces the schema, so low scores there do not necessarily mean the model is bad at ordinary tool use.
 
-Each run writes `summary.md`, `summary.json`, `samples.jsonl`, `run.json`, and the server log under `results/`.
+`unparsed_output` means `llama-server` returned HTTP 500 because it could not parse the model's output. Results published before this category existed count those samples as `server_error`.
+
+Each run writes `summary.md`, `summary.json`, `samples.jsonl`, `run.json`, and the server log under `results/`. `samples.jsonl` includes any reasoning text the server returned, so you can see when a model reasoned with reasoning off.
 
 ## Limits
 

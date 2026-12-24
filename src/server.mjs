@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 const FINGERPRINT_BYTES = 16 * 1024 * 1024;
+const STOP_SIGNALS = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 };
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export async function freeVramMiB() {
@@ -83,6 +84,7 @@ export async function startLlamaServer({
   seed,
   logPath,
   startupTimeoutMs = 300_000,
+  stopGraceMs = 15_000,
 }) {
   const port = await freePort();
   const child = spawn(
@@ -104,10 +106,22 @@ export async function startLlamaServer({
   });
 
   const baseUrl = `http://127.0.0.1:${port}`;
+  const exitsWithin = async (ms) => {
+    let timer;
+    const expired = new Promise((resolve) => {
+      timer = setTimeout(resolve, ms);
+    });
+    await Promise.race([exitPromise, expired]);
+    clearTimeout(timer);
+    return exited;
+  };
   const stop = async () => {
     if (!exited) {
       child.kill();
-      await Promise.race([exitPromise, delay(15_000)]);
+      if (!(await exitsWithin(stopGraceMs))) {
+        child.kill("SIGKILL");
+        await exitsWithin(5_000);
+      }
     }
   };
   const emergencyStop = () => {
@@ -115,7 +129,33 @@ export async function startLlamaServer({
       child.kill();
     }
   };
+  // "exit" does not fire when a signal ends the process, so stop the server first.
+  // A second signal skips the wait.
+  let interrupted = false;
+  const onSignal = async (signal) => {
+    if (interrupted) {
+      child.kill("SIGKILL");
+    } else {
+      interrupted = true;
+      await stop();
+    }
+    process.exit(128 + STOP_SIGNALS[signal]);
+  };
   process.once("exit", emergencyStop);
+  for (const signal of Object.keys(STOP_SIGNALS)) {
+    process.on(signal, onSignal);
+  }
+  const shutDown = async () => {
+    await stop();
+    if (interrupted) {
+      // onSignal is about to exit; do not let the caller move on to another model.
+      await new Promise(() => {});
+    }
+    process.removeListener("exit", emergencyStop);
+    for (const signal of Object.keys(STOP_SIGNALS)) {
+      process.removeListener(signal, onSignal);
+    }
+  };
 
   const deadline = Date.now() + startupTimeoutMs;
   try {
@@ -131,13 +171,7 @@ export async function startLlamaServer({
           signal: AbortSignal.timeout(2_000),
         });
         if (response.ok) {
-          return {
-            baseUrl,
-            stop: async () => {
-              process.removeListener("exit", emergencyStop);
-              await stop();
-            },
-          };
+          return { baseUrl, stop: shutDown };
         }
       } catch {
         // The server is still loading.
@@ -146,8 +180,7 @@ export async function startLlamaServer({
     }
     throw new Error(`llama-server was not healthy within ${startupTimeoutMs} ms`);
   } catch (error) {
-    process.removeListener("exit", emergencyStop);
-    await stop();
+    await shutDown();
     throw error;
   }
 }
