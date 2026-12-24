@@ -1,15 +1,24 @@
 #!/usr/bin/env node
-import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-import { renderComparison, renderMarkdown, summarize } from "./src/report.mjs";
+import { partialRunNote, renderComparison, renderMarkdown, summarize } from "./src/report.mjs";
 import {
   freeVramMiB,
   modelFingerprint,
   serverProperties,
   startLlamaServer,
+  stopWhenNpmDies,
 } from "./src/server.mjs";
 import { runSuite, TOOLCALL_FORMAT_CASES } from "./src/suite.mjs";
 
@@ -26,7 +35,8 @@ Options:
   --reasoning MODE        on, off or auto (default off; --model only)
   --seed N                Request and server seed (default 42)
   --timeout-sec N         Timeout per sample (default 180)
-  --min-free-vram-mib N   Refuse to start below this free VRAM (default 3000)
+  --min-free-vram-mib N   Refuse to start below this free VRAM on the first NVIDIA GPU
+                          (default 3000; not checked without nvidia-smi)
   --server PATH           llama-server path (default C:\\Tools\\llama.cpp\\llama-server.exe)
   --out DIR               Results directory (default results)`;
 
@@ -101,6 +111,14 @@ function selectCases({ scenario, limit }) {
   return limit === undefined ? cases : cases.slice(0, limit);
 }
 
+function describeSelection(config, cases) {
+  return {
+    sample_count: cases.length,
+    suite_size: TOOLCALL_FORMAT_CASES.length,
+    selection: { limit: config.limit ?? null, scenario: config.scenario },
+  };
+}
+
 async function benchmarkTarget(target, config, cases, upstream) {
   const stamp = new Date().toISOString().replace(/[:.]/gu, "-");
   const safeLabel = target.label.replace(/[^\w.-]+/gu, "_");
@@ -111,12 +129,14 @@ async function benchmarkTarget(target, config, cases, upstream) {
   let baseUrl = config.url;
   if (target.modelPath) {
     const free = await freeVramMiB();
-    if (free < config.minFreeVramMiB) {
+    if (free === null) {
+      console.error("Warning: nvidia-smi not found, so free VRAM is not checked.");
+    } else if (free < config.minFreeVramMiB) {
       throw new Error(
         `Only ${free} MiB of VRAM is free. Close heavy GPU apps or lower --min-free-vram-mib.`
       );
     }
-    console.error(`Loading ${target.label} (${free} MiB VRAM free)...`);
+    console.error(`Loading ${target.label}${free === null ? "" : ` (${free} MiB VRAM free)`}...`);
     server = await startLlamaServer({
       executable: config.server,
       modelPath: target.modelPath,
@@ -128,8 +148,9 @@ async function benchmarkTarget(target, config, cases, upstream) {
     ({ baseUrl } = server);
   }
 
-  const samples = createWriteStream(join(runDir, "samples.jsonl"), { encoding: "utf8" });
+  let samples = null;
   try {
+    samples = openSync(join(runDir, "samples.jsonl"), "w");
     const properties = await serverProperties(baseUrl);
     const metadata = {
       label: target.label,
@@ -149,7 +170,7 @@ async function benchmarkTarget(target, config, cases, upstream) {
         parallel_tool_calls: true,
       },
       upstream: { repository: upstream.repository, commit: upstream.commit },
-      sample_count: cases.length,
+      ...describeSelection(config, cases),
     };
     const results = await runSuite({
       baseUrl,
@@ -159,7 +180,7 @@ async function benchmarkTarget(target, config, cases, upstream) {
       seed: config.seed,
       timeoutMs: config.timeoutMs,
       onResult: (result) => {
-        samples.write(`${JSON.stringify(result)}\n`);
+        appendFileSync(samples, `${JSON.stringify(result)}\n`);
         if ((result.index + 1) % 15 === 0 || result.index + 1 === cases.length) {
           console.error(`  ${target.label}: ${result.index + 1}/${cases.length}`);
         }
@@ -173,9 +194,11 @@ async function benchmarkTarget(target, config, cases, upstream) {
     console.error(`  Results: ${runDir}`);
     return { label: target.label, summary, runDir };
   } finally {
-    await new Promise((done) => samples.end(done));
     if (server) {
       await server.stop();
+    }
+    if (samples !== null) {
+      closeSync(samples);
     }
   }
 }
@@ -198,6 +221,7 @@ async function main() {
         }
         return { label: basename(modelPath, ".gguf"), modelPath };
       });
+  await stopWhenNpmDies();
   const upstream = JSON.parse(
     readFileSync(join(here, "vendor", "openrouter-benchmark-harness", "MANIFEST.json"), "utf8")
   );
@@ -209,15 +233,17 @@ async function main() {
     } catch (error) {
       // One model that will not load must not cost the others their results.
       console.error(`Error: ${target.label}: ${error.message}`);
-      rows.push({ label: target.label, error: error.message });
+      // comparison.md may be published, so keep the local results path out of it.
+      const message = error.message.replaceAll(resolve(config.out) + sep, "");
+      rows.push({ label: target.label, error: message });
     }
   }
-  const comparison = renderComparison(rows);
+  const comparison = renderComparison(rows, partialRunNote(describeSelection(config, cases)));
+  console.log(comparison);
   if (rows.length > 1) {
     mkdirSync(resolve(config.out), { recursive: true });
     writeFileSync(join(resolve(config.out), "comparison.md"), comparison);
   }
-  console.log(comparison);
   if (rows.some((row) => !row.summary)) {
     process.exitCode = 1;
   } else {

@@ -9,16 +9,60 @@ const FINGERPRINT_BYTES = 16 * 1024 * 1024;
 const STOP_SIGNALS = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 };
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Free memory of the first NVIDIA GPU, or null when nvidia-smi is not installed.
 export async function freeVramMiB() {
-  const { stdout } = await execFileAsync("nvidia-smi", [
-    "--query-gpu=memory.free",
-    "--format=csv,noheader,nounits",
-  ]);
+  let stdout;
+  try {
+    ({ stdout } = await execFileAsync("nvidia-smi", [
+      "--query-gpu=memory.free",
+      "--format=csv,noheader,nounits",
+    ]));
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      return null;
+    }
+    throw error;
+  }
   const value = Number(stdout.trim().split(/\r?\n/u)[0]);
   if (!Number.isFinite(value)) {
     throw new Error(`Could not read free VRAM: ${stdout}`);
   }
   return value;
+}
+
+// npm runs scripts through a shell, and a signal that kills npm does not always
+// reach this process. Raise SIGTERM here once npm or that shell is gone. Windows
+// keeps no usable parent link, so nothing is watched there.
+export async function stopWhenNpmDies(intervalMs = 1_000) {
+  if (process.platform === "win32" || process.env.npm_lifecycle_event !== "bench") {
+    return;
+  }
+  const parent = process.ppid;
+  let npm = parent;
+  try {
+    const { stdout } = await execFileAsync("ps", ["-o", "ppid=,args=", "-p", String(parent)]);
+    const shell = /^\s*(\d+)\s+\S*sh -c /u.exec(stdout);
+    if (shell && Number(shell[1]) > 1) {
+      npm = Number(shell[1]);
+    }
+  } catch {
+    // Without ps, only the direct parent is watched.
+  }
+  const isGone = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch (error) {
+      return error.code === "ESRCH";
+    }
+  };
+  const timer = setInterval(() => {
+    if (process.ppid !== parent || isGone(npm)) {
+      clearInterval(timer);
+      process.kill(process.pid, "SIGTERM");
+    }
+  }, intervalMs);
+  timer.unref();
 }
 
 export function freePort() {
